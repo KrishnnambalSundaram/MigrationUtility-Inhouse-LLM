@@ -69,7 +69,7 @@ app.get('/', (req, res) => {
 
 const start = async()=>{
   try {
-    // await connectDB()
+    await connectDB()
     app.listen(PORT, () => console.log(`Server listening on port ${PORT}`));
   } catch (error) {
     console.log(error);  
