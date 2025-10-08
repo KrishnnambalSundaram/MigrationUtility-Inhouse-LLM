@@ -1,19 +1,3 @@
-/**
- * Conversion Controller - Handles .NET to Java Migration
- * 
- * This controller orchestrates the complete migration process:
- * 1. Extracts and analyzes .NET projects
- * 2. Converts C# code to Java using AI
- * 3. Generates complete, runnable Quarkus projects
- * 4. Creates production-ready zip files
- * 
- * The generated projects are fully functional and can be:
- * - Opened directly in any IDE (IntelliJ, Eclipse, VS Code)
- * - Run immediately with ./mvnw quarkus:dev
- * - Deployed with Docker
- * - Built for production
- */
-
 const fileAnalysisService = require('../services/fileAnalysisService');
 const gptConversionService = require('../services/gptConversionService');
 const quarkusGeneratorService = require('../services/quarkusGeneratorService');
@@ -68,6 +52,11 @@ async function convertProjectFilesWithProgress(projectPath, analysis, jobId) {
       const stepProgress = Math.round(((i + 1) / totalFiles) * 90); // 90% of step 1
       progressService.updateProgress(jobId, 1, stepProgress, `Converting file ${i + 1}/${totalFiles}: ${path.basename(currentFilePath)}`);
       
+      // Check file size to estimate conversion time
+      const fileStats = await fs.stat(currentFilePath);
+      const fileSizeKB = Math.round(fileStats.size / 1024);
+      console.log(`  File size: ${fileSizeKB} KB`);
+      
       const csharpCode = await fs.readFile(currentFilePath, 'utf8');
       const relativePath = path.relative(projectPath, currentFilePath);
       const { javaFileName, targetFolder } = gptConversionService.getJavaFileName(relativePath, csharpCode);
@@ -77,10 +66,10 @@ async function convertProjectFilesWithProgress(projectPath, analysis, jobId) {
       // Convert C# to Java with proper folder context
       console.log(`🔄 Calling GPT conversion for: ${javaFileName}`);
       
-      // Add timeout to prevent hanging
+      // Add timeout to prevent hanging - increased to 2 minutes for complex files
       const conversionPromise = gptConversionService.convertCSharpToJava(csharpCode, javaFileName, targetFolder);
       const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('GPT conversion timeout after 30 seconds')), 30000)
+        setTimeout(() => reject(new Error('GPT conversion timeout after 2 minutes')), 120000)
       );
       
       const javaCode = await Promise.race([conversionPromise, timeoutPromise]);
@@ -120,7 +109,18 @@ async function convertProjectFilesWithProgress(projectPath, analysis, jobId) {
       console.error(`❌ Error converting file ${currentFilePath}:`, error);
       console.error(`  Error details: ${error.message}`);
       console.error(`  Error stack: ${error.stack}`);
+      
+      // Add failed file to results for tracking
+      convertedFiles.push({
+        original: path.relative(projectPath, currentFilePath),
+        converted: null,
+        content: null,
+        targetFolder: null,
+        error: error.message
+      });
+      
       // Continue with next file instead of failing completely
+      console.log(`⚠️ Skipping failed file and continuing with conversion...`);
     }
   }
   
@@ -249,11 +249,12 @@ const handleTestConversion = async (req, res) => {
     
     console.log(`🎉 Test migration completed successfully: ${zipFileName}`);
     
-    // Read the zip file content
-    const zipFileContent = await fs.readFile(zipPath);
-    const zipFileBase64 = zipFileContent.toString('base64');
+    // Get file size for logging
+    const zipStats = await fs.stat(zipPath);
+    console.log(`📊 Zip file size: ${fileAnalysisService.formatFileSize(zipStats.size)}`);
+    console.log(`📦 Zip file ready for download via /api/download endpoint`);
     
-    // Complete the job
+    // Complete the job - only include converted files content, no zip handling
     const result = {
       analysis: {
         totalFiles: analysis.totalFiles,
@@ -268,18 +269,10 @@ const handleTestConversion = async (req, res) => {
       conversion: {
         totalConverted: conversionResult.totalConverted,
         totalFiles: conversionResult.totalFiles,
-        successRate: Math.round((conversionResult.totalConverted / conversionResult.totalFiles) * 100)
+        successRate: Math.round((conversionResult.totalConverted / conversionResult.totalFiles) * 100),
+        convertedFiles: conversionResult.convertedFiles
       },
-      download: {
-        filename: zipFileName,
-        path: zipPath,
-        size: await getFileSize(zipPath),
-        url: `/api/download`,
-        downloadUrl: `/api/download`,
-        content: zipFileBase64,
-        contentType: 'application/zip',
-        note: 'Use POST request with filename in body and Authorization header with Bearer token'
-      }
+      zipFilename: zipFileName
     };
     
     progressService.completeJob(jobId, result);
@@ -290,15 +283,13 @@ const handleTestConversion = async (req, res) => {
       message: 'Test migration completed successfully',
       source: 'Sample zip file (DigitalBankingPortal-MySQL-Migrations.zip)',
       jobId: jobId,
+      zipFilename: result.zipFilename,
       analysis: result.analysis,
-      conversion: result.conversion,
-      download: {
-        filename: result.download.filename,
-        size: result.download.size,
-        url: result.download.url,
-        downloadUrl: result.download.downloadUrl,
-        hasContent: !!result.download.content,
-        note: result.download.note
+      conversion: {
+        totalConverted: result.conversion.totalConverted,
+        totalFiles: result.conversion.totalFiles,
+        successRate: result.conversion.successRate,
+        convertedFilesCount: result.conversion.convertedFiles.length
       }
     });
     
@@ -451,11 +442,12 @@ const handleConvert = async (req, res) => {
     
     console.log(`🎉 Conversion completed successfully: ${zipFileName}`);
     
-    // Read the zip file content for direct download
-    const zipFileContent = await fs.readFile(zipPath);
-    const zipFileBase64 = zipFileContent.toString('base64');
+    // Get file size for logging
+    const zipStats = await fs.stat(zipPath);
+    console.log(`📊 Zip file size: ${fileAnalysisService.formatFileSize(zipStats.size)}`);
+    console.log(`📦 Zip file ready for download via /api/download endpoint`);
     
-    // Complete the job
+    // Complete the job - only include converted files content, no zip handling
     const result = {
       analysis: {
         totalFiles: analysis.totalFiles,
@@ -470,18 +462,10 @@ const handleConvert = async (req, res) => {
       conversion: {
         totalConverted: conversionResult.totalConverted,
         totalFiles: conversionResult.totalFiles,
-        successRate: Math.round((conversionResult.totalConverted / conversionResult.totalFiles) * 100)
+        successRate: Math.round((conversionResult.totalConverted / conversionResult.totalFiles) * 100),
+        convertedFiles: conversionResult.convertedFiles
       },
-      download: {
-        filename: zipFileName,
-        path: zipPath,
-        size: await getFileSize(zipPath),
-        url: `/api/download`,
-        downloadUrl: `/api/download`,
-        content: zipFileBase64,
-        contentType: 'application/zip',
-        note: 'Use POST request with filename in body and Authorization header with Bearer token'
-      }
+      zipFilename: zipFileName
     };
     
     progressService.completeJob(jobId, result);
@@ -492,13 +476,13 @@ const handleConvert = async (req, res) => {
       message: 'Conversion completed successfully',
       source: zipFilePath,
       jobId: jobId,
+      zipFilename: result.zipFilename,
       analysis: result.analysis,
-      conversion: result.conversion,
-      download: {
-        filename: result.download.filename,
-        size: result.download.size,
-        url: result.download.url,
-        hasContent: !!result.download.content
+      conversion: {
+        totalConverted: result.conversion.totalConverted,
+        totalFiles: result.conversion.totalFiles,
+        successRate: result.conversion.successRate,
+        convertedFilesCount: result.conversion.convertedFiles.length
       }
     });
     
