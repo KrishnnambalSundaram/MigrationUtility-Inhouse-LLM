@@ -37,9 +37,16 @@ app.get('/', (req, res) => {
         description: 'Upload ZIP file (simple file upload only)'
       },
       download: {
-        method: 'GET', 
-        url: '/api/download/:filename',
-        description: 'Download generated zip file'
+        method: 'POST', 
+        url: '/api/download',
+        description: 'Download converted zip file (requires JWT token)',
+        headers: {
+          'Authorization': 'Bearer <your-jwt-token>',
+          'Content-Type': 'application/json'
+        },
+        body: {
+          filename: 'converted_test_DigitalBankingPortal_2024-01-15T10-30-45-123Z.zip'
+        }
       },
       // Conversion Routes  
       test: {

@@ -31,46 +31,7 @@ const handleUpload = async (req, res) => {
   }
 };
 
-// Function to serve the generated zip file
-const serveZipFile = async (req, res) => {
-  try {
-    const filename = req.params.filename;
-    const zipsPath = process.env.ZIPS_PATH || './zips';
-    const zipPath = path.join(zipsPath, filename);
-    
-    // Check if file exists
-    if (!await fs.pathExists(zipPath)) {
-      return res.status(404).json({ 
-        error: 'Zip file not found',
-        filename: filename
-      });
-    }
-    
-    // Set appropriate headers for file download
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    
-    // Stream the file to the client
-    const fileStream = fs.createReadStream(zipPath);
-    fileStream.pipe(res);
-    
-    fileStream.on('error', (error) => {
-      console.error('Error streaming zip file:', error);
-      if (!res.headersSent) {
-        res.status(500).json({ error: 'Error streaming file' });
-      }
-    });
-    
-  } catch (error) {
-    console.error('Error serving zip file:', error);
-    res.status(500).json({ 
-      error: 'Error serving zip file', 
-      details: error.message 
-    });
-  }
-};
 
 module.exports = { 
-  handleUpload,
-  serveZipFile
+  handleUpload
 };

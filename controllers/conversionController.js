@@ -18,6 +18,7 @@ const fileAnalysisService = require('../services/fileAnalysisService');
 const gptConversionService = require('../services/gptConversionService');
 const quarkusGeneratorService = require('../services/quarkusGeneratorService');
 const progressService = require('../services/progressService');
+const jwtUtils = require('../utils/jwtUtils');
 const fs = require('fs-extra');
 const path = require('path');
 const unzipper = require('unzipper');
@@ -193,7 +194,9 @@ const handleTestConversion = async (req, res) => {
     await fs.ensureDir(zipsPath);
     console.log(`📁 Zips directory: ${zipsPath}`);
     
-    const zipFileName = 'converted.zip';
+    // Generate unique zip filename with timestamp and job ID
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const zipFileName = `converted_${jobId}_${timestamp}.zip`;
     const zipPath = path.join(zipsPath, zipFileName);
     
     // Ensure the zip file has the correct extension
@@ -251,9 +254,11 @@ const handleTestConversion = async (req, res) => {
         filename: zipFileName,
         path: zipPath,
         size: await getFileSize(zipPath),
-        url: `/api/download/${zipFileName}`,
+        url: `/api/download`,
+        downloadUrl: `/api/download`,
         content: zipFileBase64,
-        contentType: 'application/zip'
+        contentType: 'application/zip',
+        note: 'Use POST request with filename in body and Authorization header with Bearer token'
       }
     };
     
@@ -271,7 +276,9 @@ const handleTestConversion = async (req, res) => {
         filename: result.download.filename,
         size: result.download.size,
         url: result.download.url,
-        hasContent: !!result.download.content
+        downloadUrl: result.download.downloadUrl,
+        hasContent: !!result.download.content,
+        note: result.download.note
       }
     });
     
@@ -389,7 +396,9 @@ const handleConvert = async (req, res) => {
     await fs.ensureDir(zipsPath);
     console.log(`📁 Zips directory: ${zipsPath}`);
     
-    const zipFileName = 'converted.zip';
+    // Generate unique zip filename with timestamp and job ID
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const zipFileName = `converted_${jobId}_${timestamp}.zip`;
     const zipPath = path.join(zipsPath, zipFileName);
     
     // Ensure the zip file has the correct extension
@@ -447,9 +456,11 @@ const handleConvert = async (req, res) => {
         filename: zipFileName,
         path: zipPath,
         size: await getFileSize(zipPath),
-        url: `/api/download/${zipFileName}`,
+        url: `/api/download`,
+        downloadUrl: `/api/download`,
         content: zipFileBase64,
-        contentType: 'application/zip'
+        contentType: 'application/zip',
+        note: 'Use POST request with filename in body and Authorization header with Bearer token'
       }
     };
     
@@ -524,8 +535,92 @@ const getProgress = async (req, res) => {
   }
 };
 
+// Function to serve the generated zip file with JWT verification
+const serveZipFile = async (req, res) => {
+  try {
+    // JWT Authentication
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ 
+        error: 'Access denied. No token provided.',
+        message: 'Please provide a valid JWT token in the Authorization header'
+      });
+    }
+
+    const token = authHeader.substring(7); // Remove 'Bearer ' prefix
+    
+    try {
+      const decoded = jwtUtils.verifyToken(token);
+      console.log(`🔐 Authenticated user: ${decoded.userId} for download`);
+    } catch (jwtError) {
+      return res.status(401).json({ 
+        error: 'Invalid token',
+        message: 'Please provide a valid JWT token'
+      });
+    }
+
+    const { filename } = req.body;
+    
+    // Validate filename to prevent directory traversal attacks
+    if (!filename || filename.includes('..') || filename.includes('/') || filename.includes('\\')) {
+      return res.status(400).json({ 
+        error: 'Invalid filename',
+        message: 'Filename is required and cannot contain invalid characters',
+        example: { filename: 'converted_test_DigitalBankingPortal_2024-01-15T10-30-45-123Z.zip' }
+      });
+    }
+    
+    const zipsPath = process.env.ZIPS_PATH || './zips';
+    const zipPath = path.join(zipsPath, filename);
+    
+    // Check if file exists
+    if (!await fs.pathExists(zipPath)) {
+      return res.status(404).json({ 
+        error: 'Zip file not found',
+        filename: filename,
+        message: 'The requested file does not exist or has been removed'
+      });
+    }
+    
+    // Get file stats for additional validation
+    const stats = await fs.stat(zipPath);
+    if (!stats.isFile()) {
+      return res.status(400).json({ 
+        error: 'Invalid file type',
+        message: 'Requested path is not a file'
+      });
+    }
+    
+    console.log(`📥 Serving converted zip file: ${filename} (${fileAnalysisService.formatFileSize(stats.size)})`);
+    
+    // Set appropriate headers for file download
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', stats.size);
+    
+    // Stream the file to the client
+    const fileStream = fs.createReadStream(zipPath);
+    fileStream.pipe(res);
+    
+    fileStream.on('error', (error) => {
+      console.error('Error streaming zip file:', error);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Error streaming file' });
+      }
+    });
+    
+  } catch (error) {
+    console.error('Error serving zip file:', error);
+    res.status(500).json({ 
+      error: 'Error serving zip file', 
+      details: error.message 
+    });
+  }
+};
+
 module.exports = { 
   handleTestConversion,
   handleConvert,
-  getProgress
+  getProgress,
+  serveZipFile
 };
