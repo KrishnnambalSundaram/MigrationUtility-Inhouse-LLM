@@ -47,6 +47,16 @@ async function convertProjectFilesWithProgress(projectPath, analysis, jobId) {
   
   console.log(`Found ${totalFiles} C# files to convert`);
   
+  if (totalFiles === 0) {
+    console.log('⚠️ No C# files found to convert');
+    return {
+      convertedFiles: [],
+      javaFiles: [],
+      totalConverted: 0,
+      totalFiles: 0
+    };
+  }
+  
   // Process files one by one with progress updates
   for (let i = 0; i < csharpFiles.length; i++) {
     const currentFilePath = csharpFiles[i];
@@ -65,7 +75,16 @@ async function convertProjectFilesWithProgress(projectPath, analysis, jobId) {
       console.log(`Converting: ${path.basename(currentFilePath)} -> ${targetFolder}/${path.basename(javaFileName)}`);
       
       // Convert C# to Java with proper folder context
-      const javaCode = await gptConversionService.convertCSharpToJava(csharpCode, javaFileName, targetFolder);
+      console.log(`🔄 Calling GPT conversion for: ${javaFileName}`);
+      
+      // Add timeout to prevent hanging
+      const conversionPromise = gptConversionService.convertCSharpToJava(csharpCode, javaFileName, targetFolder);
+      const timeoutPromise = new Promise((_, reject) => 
+        setTimeout(() => reject(new Error('GPT conversion timeout after 30 seconds')), 30000)
+      );
+      
+      const javaCode = await Promise.race([conversionPromise, timeoutPromise]);
+      console.log(`✅ GPT conversion completed for: ${javaFileName}`);
       
       // Create temporary converted folder structure and save files
       const convertedPath = process.env.CONVERTED_PATH || './converted';
@@ -100,6 +119,7 @@ async function convertProjectFilesWithProgress(projectPath, analysis, jobId) {
     } catch (error) {
       console.error(`❌ Error converting file ${currentFilePath}:`, error);
       console.error(`  Error details: ${error.message}`);
+      console.error(`  Error stack: ${error.stack}`);
       // Continue with next file instead of failing completely
     }
   }
@@ -538,26 +558,6 @@ const getProgress = async (req, res) => {
 // Function to serve the generated zip file with JWT verification
 const serveZipFile = async (req, res) => {
   try {
-    // JWT Authentication
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({ 
-        error: 'Access denied. No token provided.',
-        message: 'Please provide a valid JWT token in the Authorization header'
-      });
-    }
-
-    const token = authHeader.substring(7); // Remove 'Bearer ' prefix
-    
-    try {
-      const decoded = jwtUtils.verifyToken(token);
-      console.log(`🔐 Authenticated user: ${decoded.userId} for download`);
-    } catch (jwtError) {
-      return res.status(401).json({ 
-        error: 'Invalid token',
-        message: 'Please provide a valid JWT token'
-      });
-    }
 
     const { filename } = req.body;
     
