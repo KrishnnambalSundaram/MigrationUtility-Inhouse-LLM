@@ -26,8 +26,11 @@ const unzipper = require('unzipper');
 async function getFileSize(filePath) {
   try {
     const stats = await fs.stat(filePath);
-    return fileAnalysisService.formatFileSize(stats.size);
+    const size = fileAnalysisService.formatFileSize(stats.size);
+    console.log(`📊 File size: ${size} for ${filePath}`);
+    return size;
   } catch (error) {
+    console.error(`❌ Error getting file size for ${filePath}:`, error);
     return 'Unknown';
   }
 }
@@ -176,12 +179,31 @@ const handleTestConversion = async (req, res) => {
     progressService.updateProgress(jobId, 3, 10, 'Creating final package...');
     const zipsPath = process.env.ZIPS_PATH || './zips';
     await fs.ensureDir(zipsPath);
+    console.log(`📁 Zips directory: ${zipsPath}`);
     
     const zipFileName = 'converted.zip';
     const zipPath = path.join(zipsPath, zipFileName);
     
+    // Ensure the zip file has the correct extension
+    if (!zipFileName.endsWith('.zip')) {
+      console.warn(`⚠️ Zip filename doesn't end with .zip: ${zipFileName}`);
+    }
+    
+    console.log(`📦 Creating zip file: ${zipPath}`);
+    console.log(`📦 Project path: ${projectPath}`);
+    console.log(`📦 Zip filename: ${zipFileName}`);
+    
     await quarkusGeneratorService.createZipFile(projectPath, zipPath);
     progressService.updateProgress(jobId, 3, 100, 'Final package created');
+    
+    // Verify the zip file was created
+    if (await fs.pathExists(zipPath)) {
+      console.log(`✅ Zip file created successfully: ${zipPath}`);
+      const stats = await fs.stat(zipPath);
+      console.log(`📊 Zip file size: ${fileAnalysisService.formatFileSize(stats.size)}`);
+    } else {
+      console.error(`❌ Zip file was not created: ${zipPath}`);
+    }
     
     // Clean up temporary files and converted folder
     await fs.remove(projectPath);
@@ -224,6 +246,22 @@ const handleTestConversion = async (req, res) => {
     };
     
     progressService.completeJob(jobId, result);
+    
+    console.log(`📤 Sending test response for job: ${jobId}`);
+    console.log(`📤 Test response includes:`, {
+      success: true,
+      message: 'Test migration completed successfully',
+      source: 'Sample zip file (DigitalBankingPortal-MySQL-Migrations.zip)',
+      jobId: jobId,
+      analysis: result.analysis,
+      conversion: result.conversion,
+      download: {
+        filename: result.download.filename,
+        size: result.download.size,
+        url: result.download.url,
+        hasContent: !!result.download.content
+      }
+    });
     
     // Return the result with zip file content
     res.status(200).json({
@@ -337,12 +375,31 @@ const handleConvert = async (req, res) => {
     progressService.updateProgress(jobId, 3, 10, 'Creating final package...');
     const zipsPath = process.env.ZIPS_PATH || './zips';
     await fs.ensureDir(zipsPath);
+    console.log(`📁 Zips directory: ${zipsPath}`);
     
     const zipFileName = 'converted.zip';
     const zipPath = path.join(zipsPath, zipFileName);
     
+    // Ensure the zip file has the correct extension
+    if (!zipFileName.endsWith('.zip')) {
+      console.warn(`⚠️ Zip filename doesn't end with .zip: ${zipFileName}`);
+    }
+    
+    console.log(`📦 Creating zip file: ${zipPath}`);
+    console.log(`📦 Project path: ${projectPath}`);
+    console.log(`📦 Zip filename: ${zipFileName}`);
+    
     await quarkusGeneratorService.createZipFile(projectPath, zipPath);
     progressService.updateProgress(jobId, 3, 100, 'Final package created');
+    
+    // Verify the zip file was created
+    if (await fs.pathExists(zipPath)) {
+      console.log(`✅ Zip file created successfully: ${zipPath}`);
+      const stats = await fs.stat(zipPath);
+      console.log(`📊 Zip file size: ${fileAnalysisService.formatFileSize(stats.size)}`);
+    } else {
+      console.error(`❌ Zip file was not created: ${zipPath}`);
+    }
     
     // Clean up temporary files and converted folder
     await fs.remove(projectPath);
@@ -352,6 +409,10 @@ const handleConvert = async (req, res) => {
     }
     
     console.log(`🎉 Conversion completed successfully: ${zipFileName}`);
+    
+    // Read the zip file content for direct download
+    const zipFileContent = await fs.readFile(zipPath);
+    const zipFileBase64 = zipFileContent.toString('base64');
     
     // Complete the job
     const result = {
@@ -374,11 +435,29 @@ const handleConvert = async (req, res) => {
         filename: zipFileName,
         path: zipPath,
         size: await getFileSize(zipPath),
-        url: `/api/download/${zipFileName}`
+        url: `/api/download/${zipFileName}`,
+        content: zipFileBase64,
+        contentType: 'application/zip'
       }
     };
     
     progressService.completeJob(jobId, result);
+    
+    console.log(`📤 Sending response for job: ${jobId}`);
+    console.log(`📤 Response includes:`, {
+      success: true,
+      message: 'Conversion completed successfully',
+      source: zipFilePath,
+      jobId: jobId,
+      analysis: result.analysis,
+      conversion: result.conversion,
+      download: {
+        filename: result.download.filename,
+        size: result.download.size,
+        url: result.download.url,
+        hasContent: !!result.download.content
+      }
+    });
     
     // Return the result
     res.status(200).json({

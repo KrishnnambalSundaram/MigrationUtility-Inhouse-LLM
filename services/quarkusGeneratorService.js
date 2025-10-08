@@ -133,6 +133,14 @@ class QuarkusGeneratorService {
       return;
     }
     
+    // Debug: List all files in converted folder
+    try {
+      const convertedFilesList = await fs.readdir(this.convertedPath);
+      console.log(`📁 Files in converted folder (${this.convertedPath}):`, convertedFilesList);
+    } catch (error) {
+      console.error(`❌ Error reading converted folder:`, error);
+    }
+    
     for (const file of convertedFiles) {
       console.log(`📄 Processing file:`, JSON.stringify(file, null, 2));
       
@@ -145,15 +153,41 @@ class QuarkusGeneratorService {
       // Extract just the filename from file.converted (in case it contains a path)
       const fileName = path.basename(file.converted);
       
-      // Copy from the converted folder to the Quarkus project
-      const sourcePath = path.join(this.convertedPath, fileName);
+      // Try multiple possible source paths
+      const possibleSourcePaths = [
+        path.join(this.convertedPath, fileName), // Direct in converted folder
+        path.join(this.convertedPath, file.targetFolder, fileName), // In target folder
+        path.join(this.convertedPath, 'src/main/java/com/example/digitalbanking', file.targetFolder, fileName) // Full path
+      ];
       
-      // Create the proper Java package structure
+      let sourcePath = null;
+      for (const possiblePath of possibleSourcePaths) {
+        if (await fs.pathExists(possiblePath)) {
+          sourcePath = possiblePath;
+          console.log(`✅ Found source file: ${sourcePath}`);
+          break;
+        }
+      }
+      
+      if (!sourcePath) {
+        console.warn(`⚠️ Source file not found in any expected location for: ${fileName}`);
+        console.log(`🔍 Searched paths:`, possibleSourcePaths);
+        continue;
+      }
+      
+      // Create the proper Java package structure - FIXED: No nested paths
       // Maps to: src/main/java/com/example/digitalbanking/{targetFolder}/
       const javaPackagePath = path.join(projectPath, 'src/main/java/com/example/digitalbanking', file.targetFolder);
       const destPath = path.join(javaPackagePath, fileName);
       
-      console.log(`📁 Source: ${sourcePath}`);
+      // Ensure no nested paths - validate the target path
+      const expectedBasePath = path.join(projectPath, 'src/main/java/com/example/digitalbanking');
+      if (!destPath.startsWith(expectedBasePath)) {
+        console.error(`❌ Invalid target path detected: ${destPath}`);
+        console.error(`❌ Expected to start with: ${expectedBasePath}`);
+        continue;
+      }
+      
       console.log(`📁 Target: ${destPath}`);
       console.log(`📁 Target folder: ${file.targetFolder}`);
       console.log(`📁 Converted file: ${file.converted}`);
@@ -162,13 +196,17 @@ class QuarkusGeneratorService {
       
       console.log(`📋 Copying: ${sourcePath} -> ${destPath}`);
       
-      // Check if source file exists
-      if (await fs.pathExists(sourcePath)) {
-        await fs.copy(sourcePath, destPath);
-        console.log(`✅ Copied: ${fileName}`);
-      } else {
-        console.warn(`⚠️ Source file not found: ${sourcePath}`);
-      }
+      // Copy the file
+      await fs.copy(sourcePath, destPath);
+      console.log(`✅ Copied: ${fileName}`);
+    }
+    
+    // Final verification: List all copied files
+    console.log(`📁 Final verification - checking copied files:`);
+    const finalJavaPath = path.join(projectPath, 'src/main/java/com/example/digitalbanking');
+    if (await fs.pathExists(finalJavaPath)) {
+      const finalFiles = await fs.readdir(finalJavaPath, { recursive: true });
+      console.log(`📁 Files in final Java structure:`, finalFiles);
     }
   }
 
@@ -445,16 +483,21 @@ Powered by GPT-4 and Quarkus Framework
 
 
   async createZipFile(projectPath, outputPath) {
+    console.log(`📦 Creating zip file from: ${projectPath}`);
+    console.log(`📦 Output path: ${outputPath}`);
+    
     return new Promise((resolve, reject) => {
       const output = fs.createWriteStream(outputPath);
       const archive = archiver('zip', { zlib: { level: 9 } });
 
       output.on('close', () => {
-        console.log(`Archive created: ${archive.pointer()} total bytes`);
+        console.log(`✅ Archive created: ${archive.pointer()} total bytes`);
+        console.log(`✅ Zip file saved to: ${outputPath}`);
         resolve(outputPath);
       });
 
       archive.on('error', (err) => {
+        console.error(`❌ Archive error:`, err);
         reject(err);
       });
 

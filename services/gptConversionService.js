@@ -170,6 +170,11 @@ CRITICAL INSTRUCTIONS:
           await fs.ensureDir(path.dirname(javaFilePath));
           await fs.writeFile(javaFilePath, javaCode, 'utf8');
           
+          console.log(`💾 Created file: ${javaFilePath}`);
+          console.log(`📁 File exists: ${await fs.pathExists(javaFilePath)}`);
+          console.log(`📁 Java filename: ${javaFileName}`);
+          console.log(`📁 Target folder: ${targetFolder}`);
+          
           convertedFiles.push({
             original: relativePath,
             converted: javaFileName,
