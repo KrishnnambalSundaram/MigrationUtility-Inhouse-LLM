@@ -13,7 +13,7 @@ async function login(email,password) {
             throw new Error("Incorrect password");
         }
         const token = generateToken(existingUser);
-        return token;
+        return {token, existingUser};
     } catch (error) {
         throw new Error(error.message);
     }
