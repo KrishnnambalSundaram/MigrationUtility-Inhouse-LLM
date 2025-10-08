@@ -155,8 +155,8 @@ class QuarkusGeneratorService {
       
       // Try multiple possible source paths
       const possibleSourcePaths = [
+        path.join(this.convertedPath, file.targetFolder, fileName), // In target folder (correct path)
         path.join(this.convertedPath, fileName), // Direct in converted folder
-        path.join(this.convertedPath, file.targetFolder, fileName), // In target folder
         path.join(this.convertedPath, 'src/main/java/com/example/digitalbanking', file.targetFolder, fileName) // Full path
       ];
       
@@ -175,13 +175,15 @@ class QuarkusGeneratorService {
         continue;
       }
       
-      // Create the proper Java package structure - FIXED: No nested paths
-      // Maps to: src/main/java/com/example/digitalbanking/{targetFolder}/
-      const javaPackagePath = path.join(projectPath, 'src/main/java/com/example/digitalbanking', file.targetFolder);
+      // Create the proper Java package structure dynamically
+      // Use a proper package structure based on the project name
+      const basePackage = 'com.example.digitalbanking'; // Proper package name
+      const packagePath = basePackage.replace(/\./g, '/');
+      const javaPackagePath = path.join(projectPath, 'src/main/java', packagePath, file.targetFolder);
       const destPath = path.join(javaPackagePath, fileName);
       
       // Ensure no nested paths - validate the target path
-      const expectedBasePath = path.join(projectPath, 'src/main/java/com/example/digitalbanking');
+      const expectedBasePath = path.join(projectPath, 'src/main/java', packagePath);
       if (!destPath.startsWith(expectedBasePath)) {
         console.error(`❌ Invalid target path detected: ${destPath}`);
         console.error(`❌ Expected to start with: ${expectedBasePath}`);
@@ -203,7 +205,9 @@ class QuarkusGeneratorService {
     
     // Final verification: List all copied files
     console.log(`📁 Final verification - checking copied files:`);
-    const finalJavaPath = path.join(projectPath, 'src/main/java/com/example/digitalbanking');
+    const basePackage = 'com.example.digitalbanking';
+    const packagePath = basePackage.replace(/\./g, '/');
+    const finalJavaPath = path.join(projectPath, 'src/main/java', packagePath);
     if (await fs.pathExists(finalJavaPath)) {
       const finalFiles = await fs.readdir(finalJavaPath, { recursive: true });
       console.log(`📁 Files in final Java structure:`, finalFiles);
@@ -211,12 +215,14 @@ class QuarkusGeneratorService {
   }
 
   async generatePomXml(projectPath, projectName) {
+    // Generate dynamic project name from the zip file name
+    const cleanProjectName = projectName.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
     const pomContent = `<?xml version="1.0"?>
 <project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd" xmlns="http://maven.apache.org/POM/4.0.0"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <modelVersion>4.0.0</modelVersion>
-  <groupId>com.example</groupId>
-  <artifactId>digital-banking-portal-quarkus</artifactId>
+  <groupId>com.example.digitalbanking</groupId>
+  <artifactId>${cleanProjectName}-quarkus</artifactId>
   <version>1.0.0-SNAPSHOT</version>
   <properties>
     <compiler-plugin.version>3.11.0</compiler-plugin.version>
@@ -508,32 +514,38 @@ Powered by GPT-4 and Quarkus Framework
   }
 
   async generateMainApplication(projectPath, projectName) {
-    const mainAppContent = `package com.example.digitalbanking;
+    const basePackage = 'com.example.digitalbanking';
+    const packagePath = basePackage.replace(/\./g, '/');
+    const mainClassName = 'Application'; // Generic main class name
+    
+    const mainAppContent = `package ${basePackage};
 
 import io.quarkus.runtime.Quarkus;
 import io.quarkus.runtime.QuarkusApplication;
 import io.quarkus.runtime.annotations.QuarkusMain;
 
 @QuarkusMain
-public class DigitalBankingApplication implements QuarkusApplication {
+public class ${mainClassName} implements QuarkusApplication {
     public static void main(String... args) {
-        Quarkus.run(DigitalBankingApplication.class, args);
+        Quarkus.run(${mainClassName}.class, args);
     }
 
     @Override
     public int run(String... args) throws Exception {
-        System.out.println("Digital Banking Portal started successfully!");
+        System.out.println("Application started successfully!");
         Quarkus.waitForExit();
         return 0;
     }
 }`;
 
-    const mainAppPath = path.join(projectPath, 'src/main/java/com/example/digitalbanking/DigitalBankingApplication.java');
+    const mainAppPath = path.join(projectPath, 'src/main/java', packagePath, `${mainClassName}.java`);
     await fs.writeFile(mainAppPath, mainAppContent, 'utf8');
     console.log('✅ Generated main application class');
   }
 
   async generateAdditionalConfigs(projectPath, projectName) {
+    const basePackage = 'com.example.app';
+    
     // Generate logback configuration
     const logbackContent = `<?xml version="1.0" encoding="UTF-8"?>
 <configuration>
@@ -560,7 +572,7 @@ quarkus.hibernate-orm.log.sql=true
 
 # Logging
 quarkus.log.level=DEBUG
-quarkus.log.category."com.example.digitalbanking".level=DEBUG
+quarkus.log.category."${basePackage}".level=DEBUG
 
 # HTTP
 quarkus.http.port=8080
@@ -583,7 +595,7 @@ quarkus.datasource.password=dbpass
 
 # Logging
 quarkus.log.level=INFO
-quarkus.log.category."com.example.digitalbanking".level=INFO
+quarkus.log.category."${basePackage}".level=INFO
 
 # HTTP
 quarkus.http.port=8080
@@ -846,7 +858,7 @@ if not exist "%MAVEN_PROJECTBASEDIR%\\.mvn\\wrapper\\maven-wrapper.jar" (
             "type": "java",
             "name": "Launch DigitalBankingApplication",
             "request": "launch",
-            "mainClass": "com.example.digitalbanking.DigitalBankingApplication",
+            "mainClass": "com.example.digitalbanking.Application",
             "projectName": "digitalbanking",
             "args": "",
             "vmArgs": "-Dquarkus.profile=dev"

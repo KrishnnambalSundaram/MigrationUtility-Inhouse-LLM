@@ -1,6 +1,9 @@
 const fs = require('fs-extra');
 const path = require('path');
 const unzipper = require('unzipper');
+const { exec } = require('child_process');
+const { promisify } = require('util');
+const execAsync = promisify(exec);
 
 class FileAnalysisService {
   constructor() {
@@ -21,13 +24,29 @@ class FileAnalysisService {
         dependencies: []
       };
 
-      // Extract zip file
+      // Extract zip file using system unzip command for better reliability
       const extractPath = path.join(this.uploadPath, 'temp', Date.now().toString());
       await fs.ensureDir(extractPath);
       
-      await fs.createReadStream(zipFilePath)
-        .pipe(unzipper.Extract({ path: extractPath }))
-        .promise();
+      try {
+        // Use system unzip command which is more reliable than the unzipper library
+        await execAsync(`unzip -q "${zipFilePath}" -d "${extractPath}"`);
+        console.log('✅ Zip file extracted using system unzip');
+      } catch (error) {
+        console.warn('⚠️ System unzip failed, falling back to unzipper library:', error.message);
+        
+        // Fallback to unzipper library if system unzip fails
+        await new Promise((resolve, reject) => {
+          const extract = unzipper.Extract({ path: extractPath });
+          extract.on('error', reject);
+          extract.on('close', () => {
+            setTimeout(resolve, 100);
+          });
+          
+          fs.createReadStream(zipFilePath)
+            .pipe(extract);
+        });
+      }
 
       // Analyze extracted files
       await this.analyzeDirectory(extractPath, analysis);

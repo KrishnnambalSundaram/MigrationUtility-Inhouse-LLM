@@ -14,18 +14,35 @@ class GPTConversionService {
     }
   }
 
-  async convertCSharpToJava(csharpCode, fileName, targetFolder) {
+  async convertCSharpToJava(csharpCode, fileName, targetFolder, existingClasses = []) {
     try {
       if (!this.apiKey || !this.openai) {
         throw new Error('OpenAI API key not configured');
       }
 
+      // Create a list of existing classes to avoid duplicates
+      const existingClassesList = existingClasses.length > 0 
+        ? `\n\nEXISTING CLASSES (do not recreate these):\n${existingClasses.map(cls => `- ${cls}`).join('\n')}`
+        : '';
+
       const prompt = `Convert the following ASP.NET Core C# file into equivalent Java code using Quarkus.
 
-IMPORTANT: Convert this file to executable Java source code. Do not explain anything. Only output the converted .java code and related configuration files. Maintain the same structure, routes, and logic. If there's no direct equivalent in Quarkus, implement the closest possible Java alternative.
+CRITICAL REQUIREMENTS:
+1. Generate ONLY ONE Java class per file
+2. Do NOT include multiple classes in the same file
+3. Do NOT include configuration properties in Java files
+4. For DTO files: Convert ALL classes in the file (including nested classes, multiple DTOs, etc.)
+5. For Controller files: Convert the main controller class only
+6. For Model/Entity files: Convert the main entity class only
+7. For Service files: Convert the main service class only
+8. Do NOT recreate classes that already exist (see existing classes list)
+9. Use imports to reference existing classes instead of recreating them
+10. Output ONLY the converted Java code - no explanations, no additional classes
+11. Maintain the same structure, routes, and logic
+12. If there's no direct equivalent in Quarkus, implement the closest possible Java alternative
 
 Target Folder: ${targetFolder}
-Original File: ${fileName}
+Original File: ${fileName}${existingClassesList}
 
 C# Code:
 ${csharpCode}`;
@@ -39,6 +56,9 @@ ${csharpCode}`;
 
 CRITICAL INSTRUCTIONS:
 - Convert this file to executable Java source code
+- For DTO files: Convert ALL classes in the file (including multiple DTOs, nested classes, etc.)
+- For other files: Generate ONLY ONE Java class per file
+- Do NOT include multiple classes in the same file (except for DTO files)
 - Output ONLY executable Java code - nothing else
 - NO explanations, NO descriptions, NO introductory text
 - NO "Here is the converted Java code:" or similar text
@@ -61,7 +81,7 @@ CRITICAL INSTRUCTIONS:
       const javaCode = response.choices[0].message.content;
       
       // Clean up the response (remove markdown formatting if present)
-      const cleanedJavaCode = this.cleanJavaCode(javaCode);
+      const cleanedJavaCode = this.cleanJavaCode(javaCode, fileName, targetFolder);
       
       return cleanedJavaCode;
     } catch (error) {
@@ -70,7 +90,7 @@ CRITICAL INSTRUCTIONS:
     }
   }
 
-  cleanJavaCode(javaCode) {
+  cleanJavaCode(javaCode, fileName = '', targetFolder = '') {
     let cleaned = javaCode;
     
     // Remove markdown code blocks if present
@@ -99,45 +119,125 @@ CRITICAL INSTRUCTIONS:
     // Remove any remaining explanatory sentences
     cleaned = cleaned.replace(/^.*?(?:This|The|It|Here|Please|Note|Imports|These|If|When|Where|How|What|Why).*?(?:code|class|method|field|property|annotation|import|package|database|table|column|getter|setter|converted|compatible|follows|uses|annotated|mapped|converted|properties|requirements|mentioned|assumed|defined|packages|classes).*?\n/gm, '');
     
-    // Remove any line that doesn't start with valid Java syntax
-    const lines = cleaned.split('\n');
-    const javaLines = [];
-    let inJavaCode = false;
+    // CRITICAL FIX: Handle multiple classes in one file
+    // For DTO files, we want ALL classes, not just the first one
+    const isDtoFile = fileName.toLowerCase().includes('dto') || targetFolder === 'dto';
+    let validJavaCode = '';
     
-    for (const line of lines) {
-      const trimmedLine = line.trim();
+    if (isDtoFile) {
+      // For DTO files, keep all classes
+      validJavaCode = cleaned;
+    } else {
+      // For other files, keep only the first class
+      // Split by package declarations to separate different classes
+      const packageSections = cleaned.split(/(?=^package\s+)/m);
       
-      // Start of Java code
-      if (trimmedLine.startsWith('package ') || 
-          trimmedLine.startsWith('import ') || 
-          trimmedLine.startsWith('@') ||
-          trimmedLine.startsWith('public ') ||
-          trimmedLine.startsWith('private ') ||
-          trimmedLine.startsWith('protected ') ||
-          trimmedLine.startsWith('class ') ||
-          trimmedLine.startsWith('interface ') ||
-          trimmedLine.startsWith('enum ') ||
-          trimmedLine.startsWith('{') ||
-          trimmedLine.startsWith('}') ||
-          trimmedLine.startsWith('//') ||
-          trimmedLine === '') {
-        inJavaCode = true;
-        javaLines.push(line);
-      } else if (inJavaCode) {
-        // Continue with Java code
-        javaLines.push(line);
+      // Find the first valid Java class (usually the main one)
+      for (const section of packageSections) {
+        if (section.trim()) {
+          const lines = section.split('\n');
+          let javaLines = [];
+          let inJavaCode = false;
+          let braceCount = 0;
+          let foundClass = false;
+          
+          for (const line of lines) {
+            const trimmedLine = line.trim();
+            
+            // Start of Java code
+            if (trimmedLine.startsWith('package ') || 
+                trimmedLine.startsWith('import ') || 
+                trimmedLine.startsWith('@') ||
+                trimmedLine.startsWith('public ') ||
+                trimmedLine.startsWith('private ') ||
+                trimmedLine.startsWith('protected ') ||
+                trimmedLine.startsWith('class ') ||
+                trimmedLine.startsWith('interface ') ||
+                trimmedLine.startsWith('enum ') ||
+                trimmedLine.startsWith('{') ||
+                trimmedLine.startsWith('}') ||
+                trimmedLine.startsWith('//') ||
+                trimmedLine === '') {
+              inJavaCode = true;
+              javaLines.push(line);
+              
+              // Count braces to detect class boundaries
+              if (trimmedLine.includes('{')) braceCount++;
+              if (trimmedLine.includes('}')) braceCount--;
+              
+              // Check if we found a class declaration
+              if (trimmedLine.startsWith('public class ') || 
+                  trimmedLine.startsWith('class ') ||
+                  trimmedLine.startsWith('public interface ') ||
+                  trimmedLine.startsWith('interface ')) {
+                foundClass = true;
+              }
+            } else if (inJavaCode) {
+              // Continue with Java code
+              javaLines.push(line);
+              if (trimmedLine.includes('{')) braceCount++;
+              if (trimmedLine.includes('}')) braceCount--;
+            }
+            
+            // Stop at the end of the first complete class
+            if (foundClass && braceCount === 0 && trimmedLine === '}') {
+              break;
+            }
+          }
+          
+          // If we found valid Java code, use it
+          if (javaLines.length > 0 && foundClass) {
+            validJavaCode = javaLines.join('\n');
+            break;
+          }
+        }
       }
     }
     
-    cleaned = javaLines.join('\n');
+    // If no valid class found, fall back to original logic
+    if (!validJavaCode) {
+      const lines = cleaned.split('\n');
+      const javaLines = [];
+      let inJavaCode = false;
+      
+      for (const line of lines) {
+        const trimmedLine = line.trim();
+        
+        // Start of Java code
+        if (trimmedLine.startsWith('package ') || 
+            trimmedLine.startsWith('import ') || 
+            trimmedLine.startsWith('@') ||
+            trimmedLine.startsWith('public ') ||
+            trimmedLine.startsWith('private ') ||
+            trimmedLine.startsWith('protected ') ||
+            trimmedLine.startsWith('class ') ||
+            trimmedLine.startsWith('interface ') ||
+            trimmedLine.startsWith('enum ') ||
+            trimmedLine.startsWith('{') ||
+            trimmedLine.startsWith('}') ||
+            trimmedLine.startsWith('//') ||
+            trimmedLine === '') {
+          inJavaCode = true;
+          javaLines.push(line);
+        } else if (inJavaCode) {
+          // Continue with Java code
+          javaLines.push(line);
+        }
+      }
+      
+      validJavaCode = javaLines.join('\n');
+    }
+    
+    // Remove configuration properties that shouldn't be in Java files
+    validJavaCode = validJavaCode.replace(/^[a-zA-Z0-9._-]+=.*$/gm, '');
     
     // Remove multiple consecutive empty lines
-    cleaned = cleaned.replace(/\n\s*\n\s*\n/g, '\n\n');
+    validJavaCode = validJavaCode.replace(/\n\s*\n\s*\n/g, '\n\n');
     
     // Remove any leading/trailing whitespace
-    cleaned = cleaned.trim();
+    validJavaCode = validJavaCode.trim();
     
-    return cleaned;
+    return validJavaCode;
   }
 
   async convertProjectFiles(projectPath, analysis) {
@@ -249,10 +349,10 @@ CRITICAL INSTRUCTIONS:
     const baseName = path.basename(csharpPath, ext);
     const dirName = path.dirname(csharpPath).toLowerCase();
     
-    // Convert to Java naming convention
+    // Keep the original name - no configuration needed
     const javaFileName = baseName + '.java';
     
-    // Map C# folder structure to Quarkus structure
+    // Map C# folder structure to Quarkus structure dynamically
     let targetFolder = 'service'; // Default folder
     
     // Analyze folder names first
