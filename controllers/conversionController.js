@@ -66,8 +66,20 @@ async function convertProjectFilesWithProgress(projectPath, analysis, jobId) {
       // Convert C# to Java with proper folder context
       const javaCode = await gptConversionService.convertCSharpToJava(csharpCode, javaFileName, targetFolder);
       
-      // Store the converted file info (no need to create actual files here)
-      // The Quarkus generator will handle the proper project structure
+      // Create temporary converted folder structure and save files
+      const convertedPath = process.env.CONVERTED_PATH || './converted';
+      const targetFolderPath = path.join(convertedPath, targetFolder);
+      const javaFilePath = path.join(targetFolderPath, javaFileName);
+      
+      // Ensure the target folder exists
+      await fs.ensureDir(targetFolderPath);
+      
+      // Write the converted file to the temporary converted folder
+      await fs.writeFile(javaFilePath, javaCode, 'utf8');
+      
+      console.log(`💾 Created file: ${javaFilePath}`);
+      console.log(`📁 Target folder: ${targetFolder}`);
+      console.log(`📁 Java filename: ${javaFileName}`);
       
       convertedFiles.push({
         original: relativePath,
