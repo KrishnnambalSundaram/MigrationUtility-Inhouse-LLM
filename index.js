@@ -9,19 +9,50 @@ app.use(cors());
 app.use(express.json());
 
 const uploadRoutes = require('./routes/uploads');
+const conversionRoutes = require('./routes/conversion');
 
 app.use('/api', uploadRoutes);
+app.use('/api', conversionRoutes);
 
 app.get('/', (req, res) => {
   res.json({ 
     status: 'Migration Tool API Ready',
+    description: 'Organized API endpoints for .NET to Java migration',
     endpoints: {
-      upload: 'POST /api/upload - Upload ZIP file and get complete migration result',
-      test: 'POST /api/test - Test migration using sample zip file (DigitalBankingPortal-MySQL-Migrations.zip)',
-      download: 'GET /api/download/:filename - Download generated zip file',
-      progress: 'GET /api/progress/:jobId - Get real-time progress status'
+      // File Upload Routes
+      upload: {
+        method: 'POST',
+        url: '/api/upload',
+        description: 'Upload ZIP file (simple file upload only)'
+      },
+      download: {
+        method: 'GET', 
+        url: '/api/download/:filename',
+        description: 'Download generated zip file'
+      },
+      // Conversion Routes  
+      test: {
+        method: 'POST',
+        url: '/api/test',
+        description: 'Test migration using sample zip file (DigitalBankingPortal-MySQL-Migrations.zip)'
+      },
+      convert: {
+        method: 'POST',
+        url: '/api/convert',
+        description: 'Convert zip file from provided path',
+        body: { zipFilePath: '/path/to/your/file.zip' }
+      },
+      progress: {
+        method: 'GET',
+        url: '/api/progress/:jobId',
+        description: 'Get real-time progress status',
+        note: 'Job ID format: convert_[filename]'
+      }
     },
-    description: 'Endpoints that handle: Upload -> Analyze -> Convert -> Generate Quarkus Project -> Return Result with Progress Tracking'
+    organization: {
+      uploadRoutes: 'Handles file uploads and downloads',
+      conversionRoutes: 'Handles .NET to Java conversion with progress tracking'
+    }
   });
 });
 

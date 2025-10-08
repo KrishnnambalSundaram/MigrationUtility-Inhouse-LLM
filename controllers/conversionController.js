@@ -1,0 +1,440 @@
+/**
+ * Conversion Controller - Handles .NET to Java Migration
+ * 
+ * This controller orchestrates the complete migration process:
+ * 1. Extracts and analyzes .NET projects
+ * 2. Converts C# code to Java using AI
+ * 3. Generates complete, runnable Quarkus projects
+ * 4. Creates production-ready zip files
+ * 
+ * The generated projects are fully functional and can be:
+ * - Opened directly in any IDE (IntelliJ, Eclipse, VS Code)
+ * - Run immediately with ./mvnw quarkus:dev
+ * - Deployed with Docker
+ * - Built for production
+ */
+
+const fileAnalysisService = require('../services/fileAnalysisService');
+const gptConversionService = require('../services/gptConversionService');
+const quarkusGeneratorService = require('../services/quarkusGeneratorService');
+const progressService = require('../services/progressService');
+const fs = require('fs-extra');
+const path = require('path');
+const unzipper = require('unzipper');
+
+// Helper function to get file size
+async function getFileSize(filePath) {
+  try {
+    const stats = await fs.stat(filePath);
+    return fileAnalysisService.formatFileSize(stats.size);
+  } catch (error) {
+    return 'Unknown';
+  }
+}
+
+// Custom conversion function with progress tracking
+async function convertProjectFilesWithProgress(projectPath, analysis, jobId) {
+  const convertedFiles = [];
+  const javaFiles = [];
+  
+  // Find all C# files
+  const csharpFiles = await gptConversionService.findCSharpFiles(projectPath);
+  const totalFiles = csharpFiles.length;
+  
+  console.log(`Found ${totalFiles} C# files to convert`);
+  
+  // Process files one by one with progress updates
+  for (let i = 0; i < csharpFiles.length; i++) {
+    const currentFilePath = csharpFiles[i];
+    try {
+      console.log(`Processing file ${i + 1}/${totalFiles}: ${path.basename(currentFilePath)}`);
+      console.log(`  Full path: ${currentFilePath}`);
+      
+      // Update progress for this step
+      const stepProgress = Math.round(((i + 1) / totalFiles) * 90); // 90% of step 1
+      progressService.updateProgress(jobId, 1, stepProgress, `Converting file ${i + 1}/${totalFiles}: ${path.basename(currentFilePath)}`);
+      
+      const csharpCode = await fs.readFile(currentFilePath, 'utf8');
+      const relativePath = path.relative(projectPath, currentFilePath);
+      const { javaFileName, targetFolder } = gptConversionService.getJavaFileName(relativePath, csharpCode);
+      
+      console.log(`Converting: ${path.basename(currentFilePath)} -> ${targetFolder}/${path.basename(javaFileName)}`);
+      
+      // Convert C# to Java with proper folder context
+      const javaCode = await gptConversionService.convertCSharpToJava(csharpCode, javaFileName, targetFolder);
+      
+      // Store the converted file info (no need to create actual files here)
+      // The Quarkus generator will handle the proper project structure
+      
+      convertedFiles.push({
+        original: relativePath,
+        converted: javaFileName,
+        content: javaCode,
+        targetFolder: targetFolder
+      });
+      
+      javaFiles.push({
+        name: javaFileName,
+        content: javaCode,
+        targetFolder: targetFolder
+      });
+      
+      console.log(`✅ Converted: ${path.basename(currentFilePath)} -> ${targetFolder}/${path.basename(javaFileName)}`);
+      
+    } catch (error) {
+      console.error(`❌ Error converting file ${currentFilePath}:`, error);
+      console.error(`  Error details: ${error.message}`);
+      // Continue with next file instead of failing completely
+    }
+  }
+  
+  console.log(`Conversion completed: ${convertedFiles.length}/${totalFiles} files converted successfully`);
+  
+  return {
+    convertedFiles,
+    javaFiles,
+    totalConverted: convertedFiles.length,
+    totalFiles: totalFiles
+  };
+}
+
+// Test function that uses the sample zip file directly
+const handleTestConversion = async (req, res) => {
+  let extractedPath = null;
+  const jobId = `test_DigitalBankingPortal`;
+  
+  try {
+    // Create progress tracking job
+    const job = progressService.createJob(jobId);
+    console.log(`🚀 Starting test migration job: ${jobId}`);
+    
+    const sampleZipPath = path.join(__dirname, '..', 'dotnet_zip', 'DigitalBankingPortal-MySQL-Migrations.zip');
+    
+    // Check if sample file exists
+    if (!await fs.pathExists(sampleZipPath)) {
+      progressService.failJob(jobId, 'Sample zip file not found');
+      return res.status(404).json({ 
+        error: 'Sample zip file not found',
+        expectedPath: sampleZipPath
+      });
+    }
+
+    console.log(`📁 Processing sample file: ${sampleZipPath}`);
+    
+    // Extract the zip file first
+    console.log('📦 Extracting zip file...');
+    progressService.updateProgress(jobId, 0, 10, 'Extracting zip file...');
+    const uploadPath = process.env.UPLOAD_PATH || './uploads';
+    extractedPath = path.join(uploadPath, 'temp', Date.now().toString());
+    await fs.ensureDir(extractedPath);
+    
+    await fs.createReadStream(sampleZipPath)
+      .pipe(unzipper.Extract({ path: extractedPath }))
+      .promise();
+    
+    console.log(`✅ Zip file extracted to: ${extractedPath}`);
+    
+    // Step 1: Analyze the project
+    console.log('🔍 Analyzing .NET project...');
+    progressService.updateProgress(jobId, 0, 50, 'Analyzing .NET project...');
+    const analysis = await fileAnalysisService.analyzeDotNetProjectFromDirectory(extractedPath);
+    progressService.updateProgress(jobId, 0, 100, 'Analysis complete');
+    console.log(`✅ Analysis complete: ${analysis.csharpFiles} C# files found`);
+    
+    // Step 2: Convert C# to Java
+    console.log('🔄 Starting C# to Java conversion...');
+    progressService.updateProgress(jobId, 1, 10, 'Starting C# to Java conversion...');
+    
+    // Debug: List all C# files found
+    const csharpFiles = await gptConversionService.findCSharpFiles(extractedPath);
+    console.log(`🔍 Found ${csharpFiles.length} C# files:`);
+    csharpFiles.forEach((file, index) => {
+      console.log(`  ${index + 1}. ${path.relative(extractedPath, file)}`);
+    });
+    
+    const conversionResult = await convertProjectFilesWithProgress(extractedPath, analysis, jobId);
+    progressService.updateProgress(jobId, 1, 100, 'Conversion complete');
+    console.log(`✅ Conversion complete: ${conversionResult.totalConverted}/${conversionResult.totalFiles} files converted`);
+    
+    // Step 3: Generate Quarkus project
+    console.log('🏗️ Generating Quarkus project...');
+    console.log(`📊 Conversion result:`, {
+      totalConverted: conversionResult.totalConverted,
+      totalFiles: conversionResult.totalFiles,
+      convertedFilesCount: conversionResult.convertedFiles.length
+    });
+    progressService.updateProgress(jobId, 2, 10, 'Generating Quarkus project...');
+    const projectPath = await quarkusGeneratorService.generateQuarkusProject(
+      conversionResult.convertedFiles, 
+      analysis
+    );
+    progressService.updateProgress(jobId, 2, 100, 'Quarkus project generated');
+    console.log('✅ Quarkus project generated');
+    
+    // Step 4: Create final ZIP
+    console.log('📦 Creating final package...');
+    progressService.updateProgress(jobId, 3, 10, 'Creating final package...');
+    const zipsPath = process.env.ZIPS_PATH || './zips';
+    await fs.ensureDir(zipsPath);
+    
+    const zipFileName = 'converted.zip';
+    const zipPath = path.join(zipsPath, zipFileName);
+    
+    await quarkusGeneratorService.createZipFile(projectPath, zipPath);
+    progressService.updateProgress(jobId, 3, 100, 'Final package created');
+    
+    // Clean up temporary files and converted folder
+    await fs.remove(projectPath);
+    const convertedPath = process.env.CONVERTED_PATH || './converted';
+    if (await fs.pathExists(convertedPath)) {
+      await fs.remove(convertedPath);
+    }
+    
+    console.log(`🎉 Test migration completed successfully: ${zipFileName}`);
+    
+    // Read the zip file content
+    const zipFileContent = await fs.readFile(zipPath);
+    const zipFileBase64 = zipFileContent.toString('base64');
+    
+    // Complete the job
+    const result = {
+      analysis: {
+        totalFiles: analysis.totalFiles,
+        csharpFiles: analysis.csharpFiles,
+        solutionName: analysis.solutionName,
+        linesOfCode: analysis.linesOfCode,
+        fileSize: fileAnalysisService.formatFileSize(analysis.fileSize),
+        namespaces: analysis.namespaces,
+        classes: analysis.classes.length,
+        dependencies: analysis.dependencies
+      },
+      conversion: {
+        totalConverted: conversionResult.totalConverted,
+        totalFiles: conversionResult.totalFiles,
+        successRate: Math.round((conversionResult.totalConverted / conversionResult.totalFiles) * 100)
+      },
+      download: {
+        filename: zipFileName,
+        path: zipPath,
+        size: await getFileSize(zipPath),
+        url: `/api/download/${zipFileName}`,
+        content: zipFileBase64,
+        contentType: 'application/zip'
+      }
+    };
+    
+    progressService.completeJob(jobId, result);
+    
+    // Return the result with zip file content
+    res.status(200).json({
+      success: true,
+      message: 'Test migration completed successfully',
+      source: 'Sample zip file (DigitalBankingPortal-MySQL-Migrations.zip)',
+      jobId: jobId,
+      ...result
+    });
+    
+  } catch (error) {
+    console.error('❌ Test migration failed:', error);
+    progressService.failJob(jobId, error.message);
+    res.status(500).json({ 
+      error: 'Test migration failed', 
+      details: error.message,
+      jobId: jobId
+    });
+  } finally {
+    // Clean up extracted directory
+    if (extractedPath && await fs.pathExists(extractedPath)) {
+      await fs.remove(extractedPath);
+      console.log('🧹 Cleaned up extracted directory');
+    }
+  }
+};
+
+// Convert API that takes a zip file path
+const handleConvert = async (req, res) => {
+  let extractedPath = null;
+  
+  try {
+    const { zipFilePath } = req.body;
+    
+    if (!zipFilePath) {
+      return res.status(400).json({ 
+        error: 'zipFilePath is required',
+        example: { zipFilePath: '/path/to/your/file.zip' }
+      });
+    }
+    
+    // Check if zip file exists
+    if (!await fs.pathExists(zipFilePath)) {
+      return res.status(404).json({ 
+        error: 'Zip file not found',
+        providedPath: zipFilePath
+      });
+    }
+    
+    // Create job ID based on filename
+    const fileName = path.basename(zipFilePath, path.extname(zipFilePath));
+    const jobId = `convert_${fileName}`;
+    
+    // Create progress tracking job
+    const job = progressService.createJob(jobId);
+    console.log(`🚀 Starting conversion job: ${jobId}`);
+    console.log(`📁 Processing zip file: ${zipFilePath}`);
+    
+    // Extract the zip file
+    console.log('📦 Extracting zip file...');
+    progressService.updateProgress(jobId, 0, 10, 'Extracting zip file...');
+    const uploadPath = process.env.UPLOAD_PATH || './uploads';
+    extractedPath = path.join(uploadPath, 'temp', Date.now().toString());
+    await fs.ensureDir(extractedPath);
+    
+    await fs.createReadStream(zipFilePath)
+      .pipe(unzipper.Extract({ path: extractedPath }))
+      .promise();
+    
+    console.log(`✅ Zip file extracted to: ${extractedPath}`);
+    
+    // Step 1: Analyze the project
+    console.log('🔍 Analyzing .NET project...');
+    progressService.updateProgress(jobId, 0, 50, 'Analyzing .NET project...');
+    const analysis = await fileAnalysisService.analyzeDotNetProjectFromDirectory(extractedPath);
+    progressService.updateProgress(jobId, 0, 100, 'Analysis complete');
+    console.log(`✅ Analysis complete: ${analysis.csharpFiles} C# files found`);
+    
+    // Step 2: Convert C# to Java
+    console.log('🔄 Starting C# to Java conversion...');
+    progressService.updateProgress(jobId, 1, 10, 'Starting C# to Java conversion...');
+    
+    // Debug: List all C# files found
+    const csharpFiles = await gptConversionService.findCSharpFiles(extractedPath);
+    console.log(`🔍 Found ${csharpFiles.length} C# files:`);
+    csharpFiles.forEach((file, index) => {
+      console.log(`  ${index + 1}. ${path.relative(extractedPath, file)}`);
+    });
+    
+    const conversionResult = await convertProjectFilesWithProgress(extractedPath, analysis, jobId);
+    progressService.updateProgress(jobId, 1, 100, 'Conversion complete');
+    console.log(`✅ Conversion complete: ${conversionResult.totalConverted}/${conversionResult.totalFiles} files converted`);
+    
+    // Step 3: Generate Quarkus project
+    console.log('🏗️ Generating Quarkus project...');
+    console.log(`📊 Conversion result:`, {
+      totalConverted: conversionResult.totalConverted,
+      totalFiles: conversionResult.totalFiles,
+      convertedFilesCount: conversionResult.convertedFiles.length
+    });
+    progressService.updateProgress(jobId, 2, 10, 'Generating Quarkus project...');
+    const projectPath = await quarkusGeneratorService.generateQuarkusProject(
+      conversionResult.convertedFiles, 
+      analysis
+    );
+    progressService.updateProgress(jobId, 2, 100, 'Quarkus project generated');
+    console.log('✅ Quarkus project generated');
+    
+    // Step 4: Create final ZIP
+    console.log('📦 Creating final package...');
+    progressService.updateProgress(jobId, 3, 10, 'Creating final package...');
+    const zipsPath = process.env.ZIPS_PATH || './zips';
+    await fs.ensureDir(zipsPath);
+    
+    const zipFileName = 'converted.zip';
+    const zipPath = path.join(zipsPath, zipFileName);
+    
+    await quarkusGeneratorService.createZipFile(projectPath, zipPath);
+    progressService.updateProgress(jobId, 3, 100, 'Final package created');
+    
+    // Clean up temporary files and converted folder
+    await fs.remove(projectPath);
+    const convertedPath = process.env.CONVERTED_PATH || './converted';
+    if (await fs.pathExists(convertedPath)) {
+      await fs.remove(convertedPath);
+    }
+    
+    console.log(`🎉 Conversion completed successfully: ${zipFileName}`);
+    
+    // Complete the job
+    const result = {
+      analysis: {
+        totalFiles: analysis.totalFiles,
+        csharpFiles: analysis.csharpFiles,
+        solutionName: analysis.solutionName,
+        linesOfCode: analysis.linesOfCode,
+        fileSize: fileAnalysisService.formatFileSize(analysis.fileSize),
+        namespaces: analysis.namespaces,
+        classes: analysis.classes.length,
+        dependencies: analysis.dependencies
+      },
+      conversion: {
+        totalConverted: conversionResult.totalConverted,
+        totalFiles: conversionResult.totalFiles,
+        successRate: Math.round((conversionResult.totalConverted / conversionResult.totalFiles) * 100)
+      },
+      download: {
+        filename: zipFileName,
+        path: zipPath,
+        size: await getFileSize(zipPath),
+        url: `/api/download/${zipFileName}`
+      }
+    };
+    
+    progressService.completeJob(jobId, result);
+    
+    // Return the result
+    res.status(200).json({
+      success: true,
+      message: 'Conversion completed successfully',
+      source: zipFilePath,
+      jobId: jobId,
+      ...result
+    });
+    
+  } catch (error) {
+    console.error('❌ Conversion failed:', error);
+    progressService.failJob(jobId, error.message);
+    res.status(500).json({ 
+      error: 'Conversion failed', 
+      details: error.message,
+      jobId: jobId
+    });
+  } finally {
+    // Clean up extracted directory
+    if (extractedPath && await fs.pathExists(extractedPath)) {
+      await fs.remove(extractedPath);
+      console.log('🧹 Cleaned up extracted directory');
+    }
+  }
+};
+
+// Function to get progress status
+const getProgress = async (req, res) => {
+  try {
+    const jobId = req.params.jobId;
+    const job = progressService.getJob(jobId);
+    
+    if (!job) {
+      return res.status(404).json({ 
+        error: 'Job not found',
+        jobId: jobId
+      });
+    }
+    
+    res.status(200).json({
+      success: true,
+      job: job
+    });
+    
+  } catch (error) {
+    console.error('Error getting progress:', error);
+    res.status(500).json({ 
+      error: 'Error getting progress', 
+      details: error.message 
+    });
+  }
+};
+
+module.exports = { 
+  handleTestConversion,
+  handleConvert,
+  getProgress
+};

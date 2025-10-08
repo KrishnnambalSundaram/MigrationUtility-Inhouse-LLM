@@ -20,40 +20,34 @@ class GPTConversionService {
         throw new Error('OpenAI API key not configured');
       }
 
-      const prompt = `Convert the following C# code to Java (Quarkus-compatible). 
-      
-      CRITICAL REQUIREMENTS:
-      1. Generate COMPLETE, WORKING Java code - NO placeholder comments like "// TODO" or "// API implementation here"
-      2. Use proper Quarkus annotations based on the target folder:
-         - If target folder is 'resource': Use @Path, @GET, @POST, @PUT, @DELETE, @Produces, @Consumes
-         - If target folder is 'entity': Use @Entity, @Table, @Id, @GeneratedValue, @Column
-         - If target folder is 'repository': Use @ApplicationScoped, @Transactional, PanacheRepository
-         - If target folder is 'service': Use @ApplicationScoped, @Inject
-         - If target folder is 'dto': Use proper Java classes with getters/setters
-         - If target folder is 'exception': Use custom exception classes
-         - If target folder is 'config': Use @ConfigMapping, @ApplicationScoped
-      3. Convert C# properties to Java getters/setters
-      4. Use proper Java naming conventions (camelCase for methods, PascalCase for classes)
-      5. Add ALL necessary imports
-      6. Handle async operations with CompletableFuture or reactive streams
-      7. Make it production-ready with proper error handling
-      8. Ensure the code compiles and runs without modifications
-      
-      Target Folder: ${targetFolder}
-      Original File: ${fileName}
-      
-      C# Code:
-      ${csharpCode}`;
+      const prompt = `Convert the following ASP.NET Core C# file into equivalent Java code using Quarkus.
+
+IMPORTANT: Convert this file to executable Java source code. Do not explain anything. Only output the converted .java code and related configuration files. Maintain the same structure, routes, and logic. If there's no direct equivalent in Quarkus, implement the closest possible Java alternative.
+
+Target Folder: ${targetFolder}
+Original File: ${fileName}
+
+C# Code:
+${csharpCode}`;
 
       const response = await this.openai.chat.completions.create({
         model: 'gpt-4',
         messages: [
           {
             role: 'system',
-            content: `You are an expert Java developer specializing in Quarkus framework. Convert C# code to clean, production-ready Java code. 
-            
-            IMPORTANT: Generate complete, working code. Do NOT include any placeholder comments, TODO items, or incomplete implementations. 
-            The code must be ready to compile and run immediately.`
+            content: `You are a Java developer. Convert C# code to executable Java source code using Quarkus.
+
+CRITICAL INSTRUCTIONS:
+- Convert this file to executable Java source code
+- Output ONLY executable Java code - nothing else
+- NO explanations, NO descriptions, NO introductory text
+- NO "Here is the converted Java code:" or similar text
+- NO "This Java code is compatible with Quarkus" or similar descriptions
+- NO "The class is annotated" or similar explanations
+- NO educational text or documentation
+- Start directly with package declaration or imports
+- Generate working, compilable Java code only
+- Do not explain anything about the code`
           },
           {
             role: 'user',
@@ -61,7 +55,7 @@ class GPTConversionService {
           }
         ],
         max_tokens: 4000,
-        temperature: 0.2
+        temperature: 0.1
       });
 
       const javaCode = response.choices[0].message.content;
@@ -77,8 +71,68 @@ class GPTConversionService {
   }
 
   cleanJavaCode(javaCode) {
+    let cleaned = javaCode;
+    
     // Remove markdown code blocks if present
-    let cleaned = javaCode.replace(/```java\n?/g, '').replace(/```\n?/g, '');
+    cleaned = cleaned.replace(/```java\n?/g, '').replace(/```\n?/g, '');
+    
+    // Remove common explanatory text patterns
+    cleaned = cleaned.replace(/^Here is the converted Java code:\s*\n/gm, '');
+    cleaned = cleaned.replace(/^This Java code is compatible with Quarkus.*?\n/gm, '');
+    cleaned = cleaned.replace(/^The class is annotated.*?\n/gm, '');
+    cleaned = cleaned.replace(/^The fields are annotated.*?\n/gm, '');
+    cleaned = cleaned.replace(/^The C# properties are converted.*?\n/gm, '');
+    cleaned = cleaned.replace(/^This code follows.*?\n/gm, '');
+    cleaned = cleaned.replace(/^The code uses.*?\n/gm, '');
+    cleaned = cleaned.replace(/^It uses Java's.*?\n/gm, '');
+    cleaned = cleaned.replace(/^Imports:\s*\n/gm, '');
+    cleaned = cleaned.replace(/^These are the necessary imports.*?\n/gm, '');
+    cleaned = cleaned.replace(/^Please note that.*?\n/gm, '');
+    cleaned = cleaned.replace(/^If not, you will need to create these classes\.\s*\n/gm, '');
+    
+    // Remove lines that start with explanatory text
+    cleaned = cleaned.replace(/^.*?(?:imports|necessary|note|assumed|defined|packages|classes|compatible|follows|uses|annotated|converted|properties).*?\n/gm, '');
+    
+    // Remove lines that are just explanatory text
+    cleaned = cleaned.replace(/^.*?(?:Java code|Quarkus|annotations|database|columns|getters|setters|requirements|mentioned).*?\n/gm, '');
+    
+    // Remove any remaining explanatory sentences
+    cleaned = cleaned.replace(/^.*?(?:This|The|It|Here|Please|Note|Imports|These|If|When|Where|How|What|Why).*?(?:code|class|method|field|property|annotation|import|package|database|table|column|getter|setter|converted|compatible|follows|uses|annotated|mapped|converted|properties|requirements|mentioned|assumed|defined|packages|classes).*?\n/gm, '');
+    
+    // Remove any line that doesn't start with valid Java syntax
+    const lines = cleaned.split('\n');
+    const javaLines = [];
+    let inJavaCode = false;
+    
+    for (const line of lines) {
+      const trimmedLine = line.trim();
+      
+      // Start of Java code
+      if (trimmedLine.startsWith('package ') || 
+          trimmedLine.startsWith('import ') || 
+          trimmedLine.startsWith('@') ||
+          trimmedLine.startsWith('public ') ||
+          trimmedLine.startsWith('private ') ||
+          trimmedLine.startsWith('protected ') ||
+          trimmedLine.startsWith('class ') ||
+          trimmedLine.startsWith('interface ') ||
+          trimmedLine.startsWith('enum ') ||
+          trimmedLine.startsWith('{') ||
+          trimmedLine.startsWith('}') ||
+          trimmedLine.startsWith('//') ||
+          trimmedLine === '') {
+        inJavaCode = true;
+        javaLines.push(line);
+      } else if (inJavaCode) {
+        // Continue with Java code
+        javaLines.push(line);
+      }
+    }
+    
+    cleaned = javaLines.join('\n');
+    
+    // Remove multiple consecutive empty lines
+    cleaned = cleaned.replace(/\n\s*\n\s*\n/g, '\n\n');
     
     // Remove any leading/trailing whitespace
     cleaned = cleaned.trim();
@@ -238,11 +292,8 @@ class GPTConversionService {
       }
     }
     
-    // Create proper Quarkus package structure
-    const javaFilePath = path.join('src/main/java/com/example/digitalbanking', targetFolder, javaFileName);
-    
     return {
-      javaFileName: javaFilePath,
+      javaFileName: javaFileName,
       targetFolder: targetFolder
     };
   }
