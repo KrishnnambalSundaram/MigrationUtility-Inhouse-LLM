@@ -1,7 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { handleTestConversion, handleConvert, getProgress } = require('../controllers/conversionController');
-const authMiddleware = require('../middleware/authMiddleware');
+const { handleTestConversion, handleConvert, getProgress, serveZipFile } = require('../controllers/conversionController');
 const authMiddleware = require('../middleware/authMiddleware');
 
 // Conversion routes
