@@ -76,7 +76,7 @@ async function convertProjectFilesWithProgress(extractedPath, analysis, jobId, m
       console.log(`Converting: ${path.basename(currentFilePath)} -> ${targetFolder}/${path.basename(javaFileName)}`);
       
       // Convert C# to Java with proper folder context
-      console.log(`🔄 Calling GPT conversion for: ${javaFileName}`);
+      console.log(`🔄 Calling csharp2java conversion for: ${javaFileName}`);
       
       // Convert Set to Array for existing classes
       const existingClassesArray = Array.from(convertedClasses);
@@ -85,11 +85,11 @@ async function convertProjectFilesWithProgress(extractedPath, analysis, jobId, m
       // Add timeout to prevent hanging - increased to 2 minutes for complex files
       const conversionPromise = gptConversionService.convertCSharpToJava(csharpCode, javaFileName, targetFolder, existingClassesArray);
       const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('GPT conversion timeout after 2 minutes')), 120000)
+        setTimeout(() => reject(new Error('csharp2java conversion timeout after 2 minutes')), 120000)
       );
       
       const javaCode = await Promise.race([conversionPromise, timeoutPromise]);
-      console.log(`✅ GPT conversion completed for: ${javaFileName}`);
+      console.log(`✅ csharp2java conversion completed for: ${javaFileName}`);
       
       // Create temporary converted folder structure and save files
       const convertedPath = process.env.CONVERTED_PATH || './converted';

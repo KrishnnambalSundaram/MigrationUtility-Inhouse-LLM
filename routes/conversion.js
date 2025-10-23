@@ -5,7 +5,8 @@ const authMiddleware = require('../middleware/authMiddleware');
 
 // Conversion routes
 router.post('/test', handleTestConversion);
-router.post('/convert', authMiddleware.authenticateToken, handleConvert);
+// router.post('/convert', authMiddleware.authenticateToken, handleConvert);
+router.post('/convert',  handleConvert);
 router.get('/progress/:jobId', getProgress);
 router.post('/download', authMiddleware.authenticateToken, serveZipFile);
 

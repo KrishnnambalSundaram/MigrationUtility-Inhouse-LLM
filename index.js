@@ -19,11 +19,14 @@ const conversionRoutes = require('./routes/conversion');
 const signupRoute = require('./routes/signupRoute');
 const loginRoute = require('./routes/loginRoute');
 
+
 // API End Points
 app.use('/api', uploadRoutes);
 app.use('/api', conversionRoutes);
 app.use('/api/register', signupRoute);
 app.use('/api/auth', loginRoute);
+
+
 
 app.get('/', (req, res) => {
   res.json({ 
